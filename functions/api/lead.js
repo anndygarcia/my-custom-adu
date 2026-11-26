@@ -14,6 +14,137 @@
 const FROM_DEFAULT = "My Custom ADU <hello@my-custom-adu.com>";
 const TO_DEFAULT   = "leads@my-custom-adu.com"; // fallback if LEAD_TO not set
 
+// Marketing language -> trade vocabulary, matching the sub pool that can
+// actually build it. Kept in sync with
+// workspace/gartex/homeowner-demand/engine/demand_leads.py SERVICE_TO_TRADE
+// and gartex-construction/functions/api/lead.js.
+const SERVICE_TO_TRADE = {
+  'detached adu / tiny home': 'Framing',
+  'detached adu': 'Framing',
+  'tiny home': 'Framing',
+  'in-law suite / guest house': 'Framing',
+  'guest house': 'Framing',
+  'pool house': 'Framing',
+  'backyard studio / home office': 'Carpentry',
+  'home office': 'Carpentry',
+  'studio': 'Carpentry',
+  sauna: 'Carpentry',
+  'home gym': 'Carpentry',
+  gym: 'Carpentry',
+  'man cave / she shed': 'Carpentry',
+  'man cave': 'Carpentry',
+  'she shed': 'Carpentry',
+  'kids play house': 'Carpentry',
+  adu: 'Framing',
+  'granny flat': 'Framing',
+  casita: 'Framing',
+  'garage conversion': 'Framing',
+  'garage apartment': 'Framing',
+  'custom home framing': 'Framing',
+  framing: 'Framing',
+  'custom cornice': 'Cornice & Trim',
+  cornice: 'Cornice & Trim',
+  'custom patio': 'Landscaping',
+  patio: 'Landscaping',
+  landscaping: 'Landscaping',
+  'custom landscaping': 'Landscaping',
+  'custom fencing': 'Fencing',
+  fencing: 'Fencing',
+  demolition: 'Demolition',
+  'paint & sheetrock': 'Drywall & Paint',
+  sheetrock: 'Drywall & Paint',
+  drywall: 'Drywall & Paint',
+  electrical: 'Electrical',
+  solar: 'Solar',
+  hvac: 'HVAC',
+};
+
+/** Best-effort trade for a service label, falling back to the message text. */
+function inferTrade(service, message) {
+  const s = String(service || "").trim().toLowerCase();
+  if (!s) return "";
+  if (SERVICE_TO_TRADE[s]) return SERVICE_TO_TRADE[s];
+  for (const [key, trade] of Object.entries(SERVICE_TO_TRADE)) {
+    if (key && s.includes(key)) return trade;
+  }
+  const blob = `${s} ${String(message || "")}`.toLowerCase();
+  for (const [key, trade] of Object.entries(SERVICE_TO_TRADE)) {
+    if (key && blob.includes(key)) return trade;
+  }
+  return "";
+}
+
+/** Extract a numeric budget from free text like '$80-120k'. */
+function parseBudget(text) {
+  const s = String(text || '').trim().toLowerCase().replace(/,/g, '');
+  if (!s) return null;
+
+  const scale = (n, unit) => {
+    let v = parseFloat(n);
+    if (!Number.isFinite(v)) return null;
+    const u = (unit || '').toLowerCase();
+    if (u === 'k') v *= 1000;
+    else if (u === 'm') v *= 1000000;
+    return v;
+  };
+
+  // Range:  <num>[k/m]? ( - | to | ~ ) <num>[k/m]?
+  const range = s.match(/([0-9][0-9.]*)\s*([km])?\s*(?:-|–|—|to)\s*\$?\s*([0-9][0-9.]*)\s*([km])?/);
+  if (range) {
+    let unit = range[2] || range[4] || '';
+    const lo = scale(range[1], unit);
+    const hi = scale(range[3], unit);
+    if (lo !== null && hi !== null) {
+      const a = Math.min(lo, hi), b = Math.max(lo, hi);
+      return (a + b) / 2;
+    }
+  }
+
+  // Single amount with an optional currency symbol
+  let m = s.match(/\$\s*([0-9][0-9.]*)\s*([km])?/);
+  if (m) return scale(m[1], m[2]);
+  m = s.match(/\b([0-9][0-9.]*)\s*([km])\b/);
+  if (m) return scale(m[1], m[2]);
+  m = s.match(/\b([0-9]{4,})\b/);
+  if (m) return scale(m[1], '');
+  return null;
+}
+
+/**
+ * Persist the inquiry to the local lead database (demand_leads table) via
+ * the Cloudflare Tunnel, so an ADU inquiry becomes a real pipeline record
+ * with service/trade/listing attribution — not just an email.
+ *
+ * Never throws: a storage outage must not lose the lead, because the email
+ * notification still goes out. Returns {id} or {error}.
+ */
+async function persistDemandLead(env, fields) {
+  const base = String((env && env.LEADS_API_URL) || "").replace(/\/+$/, "");
+  const secret = env && env.LEADS_API_SECRET;
+  if (!base || !secret) {
+    return { error: "LEADS_API_URL / LEADS_API_SECRET not configured" };
+  }
+  try {
+    const res = await fetch(`${base}/api/network/records`, {
+      method: "POST",
+      headers: {
+        "X-Leads-Secret": secret,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ table: "DemandLeads", fields }),
+    });
+    if (!res.ok) {
+      const body = await res.text();
+      const safe = secret ? body.split(secret).join("[redacted]") : body;
+      return { error: `store responded ${res.status}: ${String(safe).slice(0, 200)}` };
+    }
+    const rec = await res.json();
+    return { id: rec && rec.id };
+  } catch (e) {
+    return { error: `store network error: ${e.message}` };
+  }
+}
+
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
@@ -48,6 +179,14 @@ export async function onRequestPost({ request, env }) {
     return json({ error: "Invalid email" }, 400);
   }
 
+  // Attribution — which listing produced this inquiry, plus what they want.
+  const service     = String(body.service || "Custom ADU").trim();
+  const budget      = String(body.budget || "").trim();
+  const listingId   = String(body.listing_id || body.listingId || "").trim();
+  const listingUrl  = String(body.listing_url || body.listingUrl || "").trim();
+  const listingTitle= String(body.listing_title || body.listingTitle || "").trim();
+  const listingSource = String(body.listing_source || body.listingSource || "").trim();
+
   // Defensive: env vars from CF UI sometimes include stray whitespace / newlines
   const FROM = (env && env.LEAD_FROM ? String(env.LEAD_FROM) : FROM_DEFAULT).replace(/\s+/g, " ").trim();
   const TO   = (env && env.LEAD_TO   ? String(env.LEAD_TO)   : TO_DEFAULT  ).replace(/\s+/g, " ").trim();
@@ -67,6 +206,34 @@ export async function onRequestPost({ request, env }) {
 
   const submittedAt = new Date().toISOString();
 
+  // ─── 0. Persist to the lead database (source of truth) ──────────────
+  // Done BEFORE the email so a mail outage can't lose the record. A
+  // persistence failure is logged and the email still goes out.
+  const trade = inferTrade(service, project_type);
+  const demandResult = await persistDemandLead(env, {
+    Name: name,
+    Phone: phone,
+    Email: email,
+    Service: service,
+    Trade: trade,
+    Project: `${project_type}${message ? ` — ${message}` : ""}`,
+    Budget: budget,
+    "Budget Number": parseBudget(budget),
+    Location: "",
+    ZIP: zip,
+    Timeline: timeline,
+    Language: "en",
+    Source: listingSource || (listingId ? "Marketplace" : "Site"),
+    "Source Listing ID": listingId,
+    "Source Listing URL": listingUrl,
+    "Source Listing Title": listingTitle,
+    Status: "New",
+    "Next Action": "Reply within 24h",
+  });
+  if (demandResult.error) {
+    console.warn(`Demand lead persistence failed (email will still be sent): ${demandResult.error}`);
+  }
+
   // ----- Email to business owner -----
   const ownerSubject = `New ADU lead · ${safeName} · ${safeZip}`;
   const ownerHtml = `
@@ -82,6 +249,9 @@ export async function onRequestPost({ request, env }) {
         <tr><td style="padding:8px 0;color:#5b6573;">ZIP code</td><td style="padding:8px 0;">${safeZip}</td></tr>
         <tr><td style="padding:8px 0;color:#5b6573;">Project type</td><td style="padding:8px 0;">${safeType}</td></tr>
         <tr><td style="padding:8px 0;color:#5b6573;">Timeline</td><td style="padding:8px 0;">${safeTime}</td></tr>
+        <tr><td style="padding:8px 0;color:#5b6573;">Service</td><td style="padding:8px 0;">${escapeHtml(service)}${trade ? ` <span style="color:#5b6573;">(trade: ${escapeHtml(trade)})</span>` : ""}</td></tr>
+        <tr><td style="padding:8px 0;color:#5b6573;">Budget</td><td style="padding:8px 0;">${escapeHtml(budget) || "-"}</td></tr>
+        <tr><td style="padding:8px 0;color:#5b6573;">Source</td><td style="padding:8px 0;">${escapeHtml(listingSource || (listingId ? "Marketplace" : "Site"))}${listingTitle ? ` — ${escapeHtml(listingTitle)}` : ""}</td></tr>
         <tr><td style="padding:8px 0;color:#5b6573;vertical-align:top;">Notes</td><td style="padding:8px 0;">${safeMessage}</td></tr>
         <tr><td style="padding:8px 0;color:#5b6573;">Submitted</td><td style="padding:8px 0;">${submittedAt}</td></tr>
       </table>
@@ -100,6 +270,9 @@ Email:    ${email}
 ZIP:      ${zip}
 Project:  ${project_type}
 Timeline: ${timeline}
+Service:  ${service}${trade ? ` (trade: ${trade})` : ""}
+Budget:   ${budget || "-"}
+Source:   ${listingSource || (listingId ? "Marketplace" : "Site")}${listingTitle ? ` — ${listingTitle}` : ""}
 Notes:    ${message || "(none)"}
 
 Submitted ${submittedAt}`;
@@ -122,7 +295,7 @@ Submitted ${submittedAt}`;
       </ol>
       <div style="margin-top:24px;padding:20px;background:#0f2540;color:#fff;border-radius:8px;">
         <strong style="display:block;margin-bottom:4px;color:#f0c39a;font-size:13px;letter-spacing:.1em;text-transform:uppercase;">Questions before we reach you?</strong>
-        Call or text: <a href="tel:+17134050340" style="color:#fff;font-weight:700;">(713) 405-0340</a><br/>
+        Call or text: <a href="tel:+17137036355" style="color:#fff;font-weight:700;">(713) 703-6355</a><br/>
         Email: <a href="mailto:hello@my-custom-adu.com" style="color:#fff;font-weight:700;">hello@my-custom-adu.com</a>
       </div>
       <p style="margin-top:24px;font-size:13px;color:#5b6573;">— The My Custom ADU team · Houston, TX</p>
@@ -137,7 +310,7 @@ We got your ADU estimate request and we'll reach out within 24 hours to schedule
 Project: ${project_type}
 ZIP: ${zip}
 
-Questions before then? Call or text (713) 405-0340 or email hello@my-custom-adu.com.
+Questions before then? Call or text (713) 703-6355 or email hello@my-custom-adu.com.
 
 — The My Custom ADU team
 Houston, TX`;
@@ -178,7 +351,7 @@ Houston, TX`;
       }),
     ]);
 
-    return json({ ok: true });
+    return json({ ok: true, persisted: !demandResult.error, demand_id: demandResult.id || null });
   } catch (err) {
     return json({ error: "Failed to send email", detail: String(err.message || err) }, 502);
   }

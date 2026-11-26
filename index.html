@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#1a1512" />
   <title>Custom ADU &amp; Backyard Builds Houston TX · My Custom ADU</title>
-  <meta name="description" content="Houston custom builder for ADUs, backyard studios, tiny homes, saunas, gyms, man caves, she sheds, pool houses, and kids play houses. Designed and built around how you actually live. Free estimate. Call (713) 405-0340." />
+  <meta name="description" content="Houston custom builder for ADUs, backyard studios, tiny homes, saunas, gyms, man caves, she sheds, pool houses, and kids play houses. Designed and built around how you actually live. Free estimate. Call (713) 703-6355." />
   <meta name="robots" content="index,follow" />
   <link rel="canonical" href="https://my-custom-adu.com/" />
 
@@ -41,7 +41,7 @@
         "name": "My Custom ADU",
         "description": "Custom ADU builder and property addition contractor serving the Houston metropolitan area. Detached ADUs, backyard studios, tiny homes, saunas, gyms, man caves, she sheds, pool houses, and kids play houses — designed and built around how you actually live.",
         "url": "https://my-custom-adu.com/",
-        "telephone": "+17134050340",
+        "telephone": "+17137036355",
         "email": "hello@my-custom-adu.com",
         "priceRange": "$$-$$$",
         "image": "https://my-custom-adu.com/assets/hero.jpg",
@@ -131,7 +131,7 @@
       </div>
       <div class="hero-bottom">
         <a class="hero-cta" href="#contactForm">Free Estimate →</a>
-        <a class="hero-cta hero-cta-outline" href="tel:+17134050340">(713) 405-0340</a>
+        <a class="hero-cta hero-cta-outline" href="tel:+17137036355">(713) 703-6355</a>
       </div>
     </div>
     <div class="hero-scroll">↓</div>
@@ -280,7 +280,7 @@
         <h2 class="contact-title">Tell us what you want to build</h2>
         <p>Free written estimate. Free site visit. No pressure, no obligation.</p>
         <div class="contact-info">
-          <div class="contact-item"><span class="contact-label">Call or text</span><a href="tel:+17134050340">(713) 405-0340</a></div>
+          <div class="contact-item"><span class="contact-label">Call or text</span><a href="tel:+17137036355">(713) 703-6355</a></div>
           <div class="contact-item"><span class="contact-label">Email</span><a href="mailto:hello@my-custom-adu.com">hello@my-custom-adu.com</a></div>
           <div class="contact-item"><span class="contact-label">Hours</span><span>Mon–Sat, 8am–6pm</span></div>
           <div class="contact-item"><span class="contact-label">Service area</span><span>Greater Houston metropolitan area</span></div>
@@ -295,6 +295,9 @@
             <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required /></div>
           </div>
           <div class="field"><label for="zip">ZIP code</label><input id="zip" name="zip" type="text" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required /></div>
+          <div class="field"><label for="budget">Estimated budget <span class="opt">(optional)</span></label>
+            <input id="budget" name="budget" type="text" placeholder="e.g. $80-120k, or need a quote" />
+          </div>
           <div class="field"><label for="project_type">What do you want to build?</label>
             <select id="project_type" name="project_type" required>
               <option value="">Select one…</option>
@@ -321,6 +324,12 @@
           <button class="btn-primary" type="submit" id="submitBtn">Send My Free Estimate Request</button>
           <p class="form-fineprint">Same-day response during business hours.</p>
           <div class="form-status" id="formStatus" hidden></div>
+                  <input type="hidden" id="listing_id" name="listing_id" value="">
+          <input type="hidden" id="listing_url" name="listing_url" value="">
+          <input type="hidden" id="listing_title" name="listing_title" value="">
+          <input type="hidden" id="listing_source" name="listing_source" value="">
+          <input type="hidden" id="service" name="service" value="Custom ADU">
+
         </form>
       </div>
     </div>
@@ -333,7 +342,7 @@
         <img src="/assets/logo/original_wordmark_cream.png" alt="My Custom ADU" class="footer-brand-wordmark" />
       </div>
       <div class="footer-contact">
-        <a href="tel:+17134050340">(713) 405-0340</a>
+        <a href="tel:+17137036355">(713) 703-6355</a>
         <a href="mailto:hello@my-custom-adu.com">hello@my-custom-adu.com</a>
       </div>
       <div class="footer-links">
@@ -344,7 +353,7 @@
     </div>
   </footer>
 
-  <a class="sticky-mobile" href="tel:+17134050340" aria-label="Call now">Call now</a>
+  <a class="sticky-mobile" href="tel:+17137036355" aria-label="Call now">Call now</a>
 
   <script>
     (function() {
@@ -376,6 +385,33 @@
       });
     })();
 
+
+      // ── Listing attribution ──────────────────────────────────────────
+      // A Facebook Marketplace visitor may arrive with ?listing_id=&listing_url=
+      // &listing_title=&listing_source=&service=&zip=. Capture them so the
+      // inquiry is attributable and lands in the right trade pool.
+      (function() {
+        const q = new URLSearchParams(location.search);
+        const setVal = (id, v) => {
+          const el = document.getElementById(id);
+          if (el && v !== null && v !== undefined && v !== '') el.value = v;
+        };
+        setVal('listing_id',    q.get('listing_id')   || q.get('listing'));
+        setVal('listing_url',   q.get('listing_url'));
+        setVal('listing_title', q.get('listing_title'));
+        setVal('listing_source',q.get('listing_source') || q.get('source'));
+        setVal('zip',           q.get('zip'));
+        setVal('budget',        q.get('budget'));
+        const svc = q.get('service');
+        if (svc) setVal('service', svc);
+        const ptype = document.getElementById('project_type');
+        if (ptype && q.get('project_type')) {
+          const want = q.get('project_type').toLowerCase();
+          const opt = Array.from(ptype.options).find(o => o.value.toLowerCase() === want);
+          if (opt) ptype.value = opt.value;
+        }
+      })();
+
     (function() {
       const form = document.getElementById('contactForm');
       const status = document.getElementById('formStatus');
@@ -398,7 +434,7 @@
           submitBtn.textContent = 'Request Sent ✓';
         } catch (err) {
           status.className = 'form-status status-error';
-          status.textContent = "Hmm, that didn't go through. Please call us at (713) 405-0340.";
+          status.textContent = "Hmm, that didn't go through. Please call us at (713) 703-6355.";
           submitBtn.disabled = false;
           submitBtn.textContent = 'Send My Free Estimate Request';
         }
