@@ -387,25 +387,60 @@ Houston, TX`;
         return r.json();
       });
 
-    await Promise.all([
-      send({
+    // The OWNER notification is the one that matters - it is what gets
+    // the lead in front of the business. The visitor's courtesy copy is
+    // a nice-to-have.
+    //
+    // They must not be one Promise.all. The visitor copy goes to
+    // whatever address the visitor typed, and Resend rejects some
+    // perfectly legitimate addresses (on the free tier, example.com
+    // and other reserved domains are refused with a 422). When that
+    // happened the whole request failed with a 502 - the visitor saw
+    // an error, and the owner's notification went down with it, even
+    // though the lead was already persisted.
+    //
+    // So: the owner email decides success or failure; the visitor copy
+    // is sent independently and a failure there is logged, not fatal.
+    let ownerErr = null;
+    try {
+      await send({
         from: FROM,
         to: [TO],
         reply_to: email,
         subject: ownerSubject,
         html: ownerHtml,
         text: ownerText,
-      }),
-      send({
+      });
+    } catch (e) {
+      ownerErr = e;
+    }
+
+    let visitorErr = null;
+    try {
+      await send({
         from: FROM,
         to: [email],
         subject: visitorSubject,
         html: visitorHtml,
         text: visitorText,
-      }),
-    ]);
+      });
+    } catch (e) {
+      // Not fatal: the lead is persisted and the owner has been
+      // notified. Record why, so it is diagnosable later.
+      visitorErr = e;
+      console.warn(`Visitor confirmation email failed (lead still saved and owner notified): ${String(e && e.message || e)}`);
+    }
 
-    return json({ ok: true, persisted: !demandResult.error, demand_id: demandResult.id || null });
+    if (ownerErr) {
+      return json({ error: "Failed to send email", detail: String(ownerErr.message || ownerErr) }, 502);
+    }
+
+    return json({
+      ok: true,
+      persisted: !demandResult.error,
+      demand_id: demandResult.id || null,
+      ...(visitorErr ? { visitor_copy_failed: true } : {}),
+    });
   } catch (err) {
     return json({ error: "Failed to send email", detail: String(err.message || err) }, 502);
   }
